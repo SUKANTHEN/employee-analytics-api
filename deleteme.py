@@ -9,14 +9,14 @@ from tqdm import tqdm
 # ==================================================
 
 INPUT_FILE = "final_merged_50000.csv"
-OUTPUT_FILE = "filtered_compound_ngrams.csv"
+OUTPUT_FILE = "compound_skill_candidates.csv"
 
 TEXT_COL = "job_description"
 ID_COL = "job_posting_id"
 
 NGRAM_SIZES = [3, 4, 5]
 
-MIN_DOCUMENT_FREQUENCY = 3
+MAX_DOCUMENT_PERCENT = 5
 
 # ==================================================
 # 2. STOPWORDS
@@ -67,17 +67,6 @@ BOILERPLATE_PHRASES = {
     "equal employment opportunity"
 }
 
-# Generic words that often create non-skill phrases.
-# Use carefully: these may also occur in genuine skills.
-GENERIC_TERMS = {
-    "team", "employee", "employer", "candidate",
-    "applicant", "position", "job", "company",
-    "organization", "opportunity", "experience",
-    "years", "hours", "week", "day", "month",
-    "salary", "benefits", "required", "preferred",
-    "ability", "looking", "committed"
-}
-
 # ==================================================
 # 4. LOAD DATA
 # ==================================================
@@ -89,30 +78,29 @@ df = pd.read_csv(
     encoding="utf-8-sig"
 )
 
-df = df.dropna(subset=[TEXT_COL, ID_COL])
+df = df.dropna(subset=[ID_COL, TEXT_COL])
 
 df[TEXT_COL] = df[TEXT_COL].astype(str)
 
-print("Total job descriptions:", len(df))
+TOTAL_DOCS = df[ID_COL].nunique()
+
+MAX_DOCUMENT_COUNT = (
+    TOTAL_DOCS * MAX_DOCUMENT_PERCENT / 100
+)
+
+print("Total JDs:", TOTAL_DOCS)
+print("Maximum allowed document frequency:",
+      MAX_DOCUMENT_COUNT)
 
 # ==================================================
-# 5. NORMALIZATION
-# ==================================================
-
-def normalize_phrase(words):
-
-    return " ".join(words).lower().strip()
-
-
-# ==================================================
-# 6. INITIALISE COUNTERS
+# 5. INITIALISE COUNTERS
 # ==================================================
 
 occurrence_frequency = Counter()
 document_frequency = defaultdict(set)
 
 # ==================================================
-# 7. TOKENIZATION
+# 6. TOKENIZATION
 # ==================================================
 
 def tokenize_sentences(text):
@@ -132,15 +120,14 @@ def tokenize_sentences(text):
         if words:
             yield words
 
-
 # ==================================================
-# 8. N-GRAM EXTRACTION
+# 7. N-GRAM EXTRACTION
 # ==================================================
 
 for row in tqdm(
     df.itertuples(index=False),
     total=len(df),
-    desc="Extracting compound phrases"
+    desc="Extracting N-grams"
 ):
 
     doc_id = getattr(row, ID_COL)
@@ -156,51 +143,32 @@ for row in tqdm(
 
                 phrase_words = words[i:i+n]
 
-                # ----------------------------------
-                # A. Reject any stopword in phrase
-                # ----------------------------------
+                # Reject the entire N-gram if
+                # ANY stopword is present.
+                if any(word in STOPWORDS
+                       for word in phrase_words):
+                    continue
 
+                phrase = " ".join(phrase_words)
+
+                # Remove boilerplate phrases
                 if any(
-                    word in STOPWORDS
-                    for word in phrase_words
+                    boilerplate in phrase
+                    for boilerplate in BOILERPLATE_PHRASES
                 ):
                     continue
 
-                phrase = normalize_phrase(phrase_words)
-
-                # ----------------------------------
-                # B. Remove boilerplate phrases
-                # ----------------------------------
-
-                if phrase in BOILERPLATE_PHRASES:
-                    continue
-
-                # ----------------------------------
-                # C. Remove generic expressions
-                # ----------------------------------
-
-                if any(
-                    word in GENERIC_TERMS
-                    for word in phrase_words
-                ):
-                    continue
-
-                # ----------------------------------
-                # D. Store valid phrases
-                # ----------------------------------
-
+                # Count every occurrence
                 occurrence_frequency[phrase] += 1
 
+                # Count once per document
                 phrases_in_doc.add(phrase)
 
-    # Count each phrase once per JD
     for phrase in phrases_in_doc:
-
         document_frequency[phrase].add(doc_id)
 
-
 # ==================================================
-# 9. CREATE RESULTS
+# 8. CREATE RESULTS
 # ==================================================
 
 results = pd.DataFrame([
@@ -216,62 +184,55 @@ results = pd.DataFrame([
 
 ])
 
-# ==========================================
-# FREQUENCY THRESHOLD FILTERING
-# ==========================================
+print("\nUnique raw phrases:", len(results))
 
-TOTAL_DOCS = df[ID_COL].nunique()
-
-MIN_OCCURRENCE_PERCENT = 10
-MIN_DOCUMENT_PERCENT = 20
-
-MIN_OCCURRENCE_COUNT = (
-    TOTAL_DOCS * MIN_OCCURRENCE_PERCENT / 100
-)
-
-MIN_DOCUMENT_COUNT = (
-    TOTAL_DOCS * MIN_DOCUMENT_PERCENT / 100
-)
-
-print("Total unique JDs:", TOTAL_DOCS)
-print("Minimum occurrence count:", MIN_OCCURRENCE_COUNT)
-print("Minimum document count:", MIN_DOCUMENT_COUNT)
-
-# ==========================================
-# APPLY BOTH CONDITIONS
-# ==========================================
-
-results["occurrence_percent"] = (
-    results["occurrence_frequency"] / TOTAL_DOCS * 100
-)
+# ==================================================
+# 9. CALCULATE DOCUMENT FREQUENCY %
+# ==================================================
 
 results["document_percent"] = (
     results["document_frequency"] / TOTAL_DOCS * 100
 )
 
-results = results[
-    (results["occurrence_frequency"] >= MIN_OCCURRENCE_COUNT) &
-    (results["document_frequency"] >= MIN_DOCUMENT_COUNT)
-]
+# ==================================================
+# 10. REMOVE COMMON PHRASES
+# ==================================================
 
-# ==========================================
-# RANK RESULTS
-# ==========================================
+# Retain phrases appearing in LESS THAN 5%
+# of all distinct job descriptions.
+
+results = results[
+    results["document_percent"] < MAX_DOCUMENT_PERCENT
+].copy()
+
+# ==================================================
+# 11. RANK RESULTS
+# ==================================================
 
 results = results.sort_values(
-    by=["document_frequency", "occurrence_frequency"],
+    by=[
+        "document_frequency",
+        "occurrence_frequency"
+    ],
     ascending=[False, False]
 ).reset_index(drop=True)
 
-# ==========================================
-# EXPORT
-# ==========================================
+# ==================================================
+# 12. EXPORT
+# ==================================================
 
 results.to_csv(
-    "filtered_compound_ngrams.csv",
+    OUTPUT_FILE,
     index=False,
     encoding="utf-8-sig"
 )
 
-print("\nFiltered candidate phrases:", len(results))
+print("\nExtraction completed!")
+
+print("Remaining candidate phrases:", len(results))
+
+print("\nTop 100 candidate phrases:")
+
 print(results.head(100).to_string(index=False))
+
+print("\nSaved to:", OUTPUT_FILE)
