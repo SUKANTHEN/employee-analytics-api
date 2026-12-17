@@ -216,42 +216,62 @@ results = pd.DataFrame([
 
 ])
 
-# ==================================================
-# 10. MINIMUM FREQUENCY FILTER
-# ==================================================
+# ==========================================
+# FREQUENCY THRESHOLD FILTERING
+# ==========================================
+
+TOTAL_DOCS = df[ID_COL].nunique()
+
+MIN_OCCURRENCE_PERCENT = 10
+MIN_DOCUMENT_PERCENT = 20
+
+MIN_OCCURRENCE_COUNT = (
+    TOTAL_DOCS * MIN_OCCURRENCE_PERCENT / 100
+)
+
+MIN_DOCUMENT_COUNT = (
+    TOTAL_DOCS * MIN_DOCUMENT_PERCENT / 100
+)
+
+print("Total unique JDs:", TOTAL_DOCS)
+print("Minimum occurrence count:", MIN_OCCURRENCE_COUNT)
+print("Minimum document count:", MIN_DOCUMENT_COUNT)
+
+# ==========================================
+# APPLY BOTH CONDITIONS
+# ==========================================
+
+results["occurrence_percent"] = (
+    results["occurrence_frequency"] / TOTAL_DOCS * 100
+)
+
+results["document_percent"] = (
+    results["document_frequency"] / TOTAL_DOCS * 100
+)
 
 results = results[
-    results["document_frequency"] >= MIN_DOCUMENT_FREQUENCY
+    (results["occurrence_frequency"] >= MIN_OCCURRENCE_COUNT) &
+    (results["document_frequency"] >= MIN_DOCUMENT_COUNT)
 ]
 
-# ==================================================
-# 11. RANK RESULTS
-# ==================================================
+# ==========================================
+# RANK RESULTS
+# ==========================================
 
 results = results.sort_values(
-    by=[
-        "document_frequency",
-        "occurrence_frequency"
-    ],
+    by=["document_frequency", "occurrence_frequency"],
     ascending=[False, False]
 ).reset_index(drop=True)
 
-# ==================================================
-# 12. EXPORT RESULTS
-# ==================================================
+# ==========================================
+# EXPORT
+# ==========================================
 
 results.to_csv(
-    OUTPUT_FILE,
+    "filtered_compound_ngrams.csv",
     index=False,
     encoding="utf-8-sig"
 )
 
-print("\nExtraction completed!")
-
-print("Unique valid phrases:", len(results))
-
-print("\nTop 100 compound phrases:")
-
+print("\nFiltered candidate phrases:", len(results))
 print(results.head(100).to_string(index=False))
-
-print("\nSaved file:", OUTPUT_FILE)
